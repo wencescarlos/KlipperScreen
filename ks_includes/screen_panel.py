@@ -12,6 +12,10 @@ from ks_includes.widgets.combo import ComboBoxPlus
 
 
 class ScreenPanel:
+    # Panels setting this True defer the "Save configuration?" prompt until
+    # the panel is exited (see prompt_save_config).
+    defer_save_config_prompt = False
+
     _screen = None
     _config = None
     _files = None
@@ -214,24 +218,6 @@ class ScreenPanel:
             unit = 1024**i
             if size < unit:
                 return f"{(1024 * size / unit):.1f} {suffix}"
-
-    @staticmethod
-    def format_speed(bitrate):
-        bitrate = float(bitrate)
-        suffixes = [
-            "Kbits/s",
-            "Mbits/s",
-            "Gbits/s",
-            "Tbits/s",
-            "Pbits/s",
-            "Ebits/s",
-            "Zbits/s",
-            "Ybits/s",
-        ]
-        for i, suffix in enumerate(suffixes, start=1):
-            unit = 1000**i
-            if bitrate < unit:
-                return f"{(1000 * bitrate / unit):.0f} {suffix}"
 
     @staticmethod
     def prettify(name: str):

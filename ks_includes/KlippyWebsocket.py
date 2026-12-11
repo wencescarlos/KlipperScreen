@@ -14,11 +14,6 @@ from ks_includes.MoonrakerApi import MoonrakerApi
 
 
 class KlippyWebsocket(threading.Thread):
-    _req_id = 0
-    connected = False
-    connecting = False
-    _lock = threading.Lock()
-
     @staticmethod
     def _format_error(error):
         if not error:
@@ -49,6 +44,10 @@ class KlippyWebsocket(threading.Thread):
 
     def __init__(self, callback, host, port, api_key, path="", ssl=None):
         threading.Thread.__init__(self)
+        self._req_id = 0
+        self.connected = False
+        self.connecting = False
+        self._lock = threading.Lock()
         self._wst = None
         self.ws_url = None
         self._callback = callback
@@ -110,7 +109,11 @@ class KlippyWebsocket(threading.Thread):
 
     def on_message(self, *args):
         message = args[1] if len(args) == 2 else args[0]
-        response = json.loads(message)
+        try:
+            response = json.loads(message)
+        except json.JSONDecodeError:
+            logging.debug("Websocket: Invalid JSON received: %s", message)
+            return
         if "id" in response and response["id"] in self.callback_table:
             with self._lock:
                 entry = self.callback_table.pop(response["id"], None)
@@ -123,9 +126,6 @@ class KlippyWebsocket(threading.Thread):
         if "method" in response and "on_message" in self._callback:
             args = (response["method"], response["params"][0] if "params" in response else {})
             GLib.idle_add(self._callback["on_message"], *args, priority=GLib.PRIORITY_HIGH_IDLE)
-        if self.closing:
-            timer = threading.Timer(2, self.ws.close)
-            timer.start()
         return
 
     def send_method(self, method, params=None, callback=None, *args):
@@ -141,7 +141,14 @@ class KlippyWebsocket(threading.Thread):
                 self.callback_table[req_id] = [callback, method, params, [*args]]
 
         data = {"jsonrpc": "2.0", "method": method, "params": params, "id": req_id}
-        self.ws.send(json.dumps(data))
+        try:
+            self.ws.send(json.dumps(data))
+        except Exception as e:
+            logging.error("Websocket Send Error: %s", e)
+            with self._lock:
+                self.callback_table.pop(req_id, None)
+            self.connected = False
+            return False
         return True
 
     def on_open(self, *args):

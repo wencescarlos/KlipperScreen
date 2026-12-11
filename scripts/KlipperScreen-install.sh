@@ -219,8 +219,9 @@ create_virtualenv()
     else
         pip --disable-pip-version-check install -r "${KSPATH}/scripts/KlipperScreen-requirements.txt"
     fi
-    if [ $? -gt 0 ]; then
-        echo_error "Error: pip install exited with status code $?"
+    pip_status=$?
+    if [ "$pip_status" -gt 0 ]; then
+        echo_error "Error: pip install exited with status code $pip_status"
         echo_text "Trying again with new tools..."
         sudo apt install -y build-essential cmake libsystemd-dev
         if [[ "$(uname -m)" =~ armv[67]l ]]; then
@@ -374,6 +375,16 @@ start_KlipperScreen()
 
 install_network_manager()
 {
+    if command -v nmcli >/dev/null 2>&1; then
+        if systemctl is-active NetworkManager >/dev/null 2>&1; then
+            echo_ok "NetworkManager is installed and in use"
+        else
+            echo_error "NetworkManager is installed but not active"
+            echo_error "The network panel may not work"
+        fi
+        return
+    fi
+
     if [ -z "$NETWORK" ]; then
         echo "Press enter for default (Yes)"
         read -r -e -p "Install NetworkManager for the network panel [Y/n]" NETWORK

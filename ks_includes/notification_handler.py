@@ -141,6 +141,12 @@ class NotificationHandler:
         ):
             self._screen.show_popup_message(data, from_ws=True)
         elif "SAVE_CONFIG" in data and self._screen.printer.state == "ready":
+            if any(
+                getattr(self._screen.panels.get(name), "defer_save_config_prompt", False)
+                for name in self._screen._cur_panels
+            ):
+                # Defer the prompt; the panel asks when it is exited.
+                return
             # Con una macro en marcha (p. ej. CREAR_MALLA_LAMINA mide varias mallas y
             # guarda ella al final) no se pregunta: se espera a que termine.
             if self._screen.printer.get_stat("idle_timeout", "state") == "Printing":

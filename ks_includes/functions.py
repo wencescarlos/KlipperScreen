@@ -138,9 +138,6 @@ class KlipperScreenLoggingHandler(logging.handlers.RotatingFileHandler):
         }
         self.log_start()
 
-    def set_rollover_info(self, name, item):
-        self.rollover_info[name] = item
-
     def doRollover(self):
         super(KlipperScreenLoggingHandler, self).doRollover()
         self.log_start()
@@ -180,7 +177,7 @@ def setup_logging(log_file):
         listener = logging.handlers.QueueListener(queue, stdout_hdlr)
     listener.start()
 
-    def logging_exception_handler(ex_type, value, tb, thread_identifier=None):
+    def logging_exception_handler(ex_type, value, tb):
         logging.exception(
             f"Uncaught exception {ex_type}: {value}\n"
             + "\n".join([str(x) for x in [*traceback.format_tb(tb)]])

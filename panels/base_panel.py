@@ -191,8 +191,30 @@ class BasePanel(ScreenPanel):
                 size = self._gtk.img_scale * self.abscale * 1.4
             button.set_image(self._gtk.Image(name, size, size))
 
+        self.reload_titlebar_icons()
+
         self.battery_icons = self.load_battery_icons()
         self.battery_percentage()
+
+    def reload_titlebar_icons(self):
+        # Temperature icons next to the titlebar labels: replace them so the
+        # new theme's artwork is picked up without rebuilding the whole bar.
+        img_size = self._gtk.img_scale * self.bts
+        for key in list(self.titlebar_labels):
+            if not key.endswith("_box"):
+                continue
+            device = key[: -len("_box")]
+            box = self.titlebar_labels[key]
+            children = box.get_children()
+            if children and isinstance(children[0], Gtk.Image):
+                icon = self.get_icon(device, img_size)
+                if icon is not None:
+                    box.remove(children[0])
+                    box.pack_start(icon, False, False, 3)
+                    box.reorder_child(icon, 0)
+                    box.show_all()
+        # Spoolman icon: re-render from the (new) theme's spool.svg
+        self.labels["spoolman_icon"].set_from_pixbuf(self.get_spoolman_icon_pixbuf())
 
     def get_spoolman_icon_pixbuf(self, colors=None):
         if not colors:
@@ -496,7 +518,8 @@ class BasePanel(ScreenPanel):
                             "error trying to show the updater button the dialog might be closed"
                         )
                         self._screen.state.updating = False
-                        for dialog in self._screen.dialogs:
+                        self.update_dialog = None
+                        for dialog in list(self._screen.dialogs):
                             self._gtk.remove_dialog(dialog)
             return
         if action != "notify_status_update" or self._printer is None:
@@ -792,6 +815,7 @@ class BasePanel(ScreenPanel):
             self.close_update_timer = None
         self._screen.state.updating = False
         self._gtk.remove_dialog(dialog)
+        self.update_dialog = None
         self._screen._menu_go_back(home=True)
 
     def unblock_update_dialog(self):
