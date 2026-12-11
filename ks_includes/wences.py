@@ -117,12 +117,16 @@ def avisos(printer):
     return res
 
 
-# --- Actualizaciones pendientes (Moonraker update_manager). Moonraker busca cada noche
-# (refresh_interval en moonraker.conf) y avisa con notify_update_refreshed; ademas se
-# pregunta cada hora por si acaso. Solo avisa: se actualiza desde
+# --- Actualizaciones pendientes (Moonraker update_manager). Moonraker solo busca solo de
+# madrugada (refresh_interval en moonraker.conf), y la impresora suele estar apagada a esas
+# horas: por eso, al arrancar la pantalla (BUSCAR_TRAS s despues, para que haya WiFi) se
+# pide una busqueda completa (machine.update.refresh). Despues se pregunta el estado cada
+# hora y se escucha notify_update_refreshed. Solo avisa: se actualiza desde
 # Mas > Ajustes > Actualizar o desde Mainsail.
-ACTUALIZACIONES = {"lista": [], "pedido": 0.0}
 CADA_CUANTO = 3600
+BUSCAR_TRAS = 120
+REINTENTO = 600
+ACTUALIZACIONES = {"lista": [], "pedido": 0.0, "buscar": time.time() + BUSCAR_TRAS}
 
 
 def _pendientes(version_info):
@@ -160,18 +164,42 @@ def actualizaciones_recibidas(datos):
     return False
 
 
+def _enviar(screen, metodo, callback):
+    try:
+        return bool(screen._ws.send_method(metodo, {}, callback))
+    except Exception as e:
+        logging.debug(f"wences {metodo}: {e}")
+        return False
+
+
+def _busqueda_hecha(resp, *args):
+    """Respuesta de machine.update.refresh; si Moonraker no pudo (imprimiendo, sin red,
+    ocupado), se reintenta en REINTENTO segundos."""
+    if isinstance(resp, dict) and "result" in resp:
+        logging.info("wences: busqueda de actualizaciones al arrancar hecha")
+        ACTUALIZACIONES["buscar"] = None
+        return actualizaciones_recibidas(resp)
+    error = (resp or {}).get("error", {}) if isinstance(resp, dict) else {}
+    logging.info(f"wences: no se pudo buscar actualizaciones ({error.get('message', resp)})")
+    ACTUALIZACIONES["buscar"] = time.time() + REINTENTO
+    return False
+
+
 def revisar_actualizaciones(screen):
-    """Pregunta a Moonraker (sin forzar busqueda) cada CADA_CUANTO segundos."""
+    """Se llama cada segundo desde la barra superior."""
     ahora = time.time()
+    buscar = ACTUALIZACIONES["buscar"]
+    if buscar is not None and ahora >= buscar:
+        # mientras se espera la respuesta (tarda hasta un minuto) no se vuelve a pedir
+        ACTUALIZACIONES["buscar"] = ahora + REINTENTO
+        if _enviar(screen, "machine.update.refresh", _busqueda_hecha):
+            logging.info("wences: buscando actualizaciones al arrancar")
+        else:
+            ACTUALIZACIONES["buscar"] = ahora + 60  # sin conexion todavia
+        return
     if ahora - ACTUALIZACIONES["pedido"] < CADA_CUANTO:
         return
-    try:
-        ok = screen._ws.send_method(
-            "machine.update.status", {}, lambda resp, *a: actualizaciones_recibidas(resp)
-        )
-    except Exception as e:
-        logging.debug(f"wences revisar_actualizaciones: {e}")
-        ok = False
+    ok = _enviar(screen, "machine.update.status", lambda resp, *a: actualizaciones_recibidas(resp))
     # sin conexion todavia: reintentar en un minuto
     ACTUALIZACIONES["pedido"] = ahora if ok else ahora - CADA_CUANTO + 60
 
