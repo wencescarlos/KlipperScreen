@@ -355,58 +355,62 @@ def _ultima_fecha(datos):
         return None
 
 
-def pedir_fechas(screen, callback):
-    """Fecha de la ultima medida de cada historial. Pide la lista de la config por el
-    websocket y lee en segundo plano la ultima entrada de cada JSON; si no puede, usa la
-    fecha de modificacion del archivo. Llama callback({archivo: marca de tiempo})."""
+_LEYENDO = threading.Lock()
 
-    def leer(fechas):
+
+def _pedir(base, clave, ruta, timeout=15):
+    req = urllib.request.Request(f"{base}{ruta}")
+    if clave:
+        req.add_header("X-Api-Key", clave)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def pedir_fechas(screen, callback):
+    """Fecha de la ultima medida de cada historial. En segundo plano: lista solo las
+    carpetas que hacen falta (server.files.list de toda la config tarda ~8 s por los temas
+    de KlipperScreen y bloquea Moonraker mientras tanto), lee la ultima entrada de cada
+    JSON y, si no puede, usa la fecha de modificacion del archivo. Si ya hay una lectura
+    en marcha no se lanza otra. Llama callback({archivo: marca de tiempo})."""
+    if not _LEYENDO.acquire(blocking=False):
+        logging.info("wences: lectura de historiales ya en marcha")
+        return
+
+    def leer():
         base = getattr(screen, "moonraker_endpoint", "http://127.0.0.1:7125")
         clave = getattr(screen, "moonraker_api_key", "")
-        for arch in [a for a in fechas if a in HISTORIALES]:
-            try:
-                req = urllib.request.Request(f"{base}/server/files/config/{arch}")
-                if clave:
-                    req.add_header("X-Api-Key", clave)
-                with urllib.request.urlopen(req, timeout=15) as r:
-                    ts = _ultima_fecha(json.loads(r.read().decode("utf-8")))
-                if ts:
-                    fechas[arch] = ts
-            except Exception as e:
-                logging.info(f"wences: no se pudo leer {arch} de {base}: {e}")
-        # Sonar (fork wencescarlos/sonar): cortes de WiFi en logs/sonar_estado.json
-        try:
-            req = urllib.request.Request(f"{base}/server/files/logs/sonar_estado.json")
-            if clave:
-                req.add_header("X-Api-Key", clave)
-            with urllib.request.urlopen(req, timeout=15) as r:
-                fechas["sonar"] = json.loads(r.read().decode("utf-8"))
-        except Exception as e:
-            logging.info(f"wences: sin estado de Sonar: {e}")
-        GLib.idle_add(callback, fechas)
-
-    def recibido(respuesta, *args):
         fechas = {}
         try:
-            lista = respuesta.get("result", []) if isinstance(respuesta, dict) else []
-            if not isinstance(lista, list):
-                lista = lista.get("files", []) if isinstance(lista, dict) else []
-            for f in lista:
-                p = f.get("path", "")
-                if p in HISTORIALES:
-                    fechas[p] = f.get("modified")
-                elif p.startswith("escaneo_imanes/") and p.endswith(".json"):
-                    fechas["escaneo_imanes"] = max(
-                        fechas.get("escaneo_imanes", 0), f.get("modified", 0)
-                    )
-        except Exception as e:
-            logging.debug(f"wences fechas: {e}")
-        callback(dict(fechas))
-        threading.Thread(target=leer, args=(fechas,), daemon=True).start()
-        return False
+            for carpeta in ("config", "config/historial", "config/escaneo_imanes"):
+                try:
+                    res = _pedir(base, clave, f"/server/files/directory?path={carpeta}")
+                except Exception as e:
+                    logging.info(f"wences: no se pudo listar {carpeta}: {e}")
+                    continue
+                prefijo = carpeta[len("config/") :] + "/" if "/" in carpeta else ""
+                for f in res.get("result", {}).get("files", []):
+                    p = prefijo + f.get("filename", "")
+                    if p in HISTORIALES:
+                        fechas[p] = f.get("modified")
+                    elif p.startswith("escaneo_imanes/") and p.endswith(".json"):
+                        fechas["escaneo_imanes"] = max(
+                            fechas.get("escaneo_imanes", 0), f.get("modified", 0)
+                        )
+            GLib.idle_add(callback, dict(fechas))
+            for arch in [a for a in fechas if a in HISTORIALES]:
+                try:
+                    ts = _ultima_fecha(_pedir(base, clave, f"/server/files/config/{arch}"))
+                    if ts:
+                        fechas[arch] = ts
+                except Exception as e:
+                    logging.info(f"wences: no se pudo leer {arch} de {base}: {e}")
+            # Sonar (fork wencescarlos/sonar): cortes de WiFi en logs/sonar_estado.json
+            try:
+                fechas["sonar"] = _pedir(base, clave, "/server/files/logs/sonar_estado.json")
+            except Exception as e:
+                logging.info(f"wences: sin estado de Sonar: {e}")
+            GLib.idle_add(callback, fechas)
+        finally:
+            _LEYENDO.release()
 
-    try:
-        if not screen._ws.send_method("server.files.list", {"root": "config"}, recibido):
-            logging.info("wences: no se pudo pedir la lista de archivos (sin conexion)")
-    except Exception as e:
-        logging.debug(f"wences pedir_fechas: {e}")
+    threading.Thread(target=leer, daemon=True).start()

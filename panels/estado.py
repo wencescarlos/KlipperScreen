@@ -30,12 +30,16 @@ class Panel(ScreenPanel):
         for icono, texto, accion in (
             ("info", "Mantenimiento", "MANTENIMIENTO"),
             ("filament", "Consumo", "CONSUMO"),
-            ("refresh", "Actualizar", None),
+            ("arrow-up", "Actualizaciones", "updater"),
+            ("refresh", "Recargar", None),
         ):
             b = self._gtk.Button(
                 icono, texto, "color2" if accion else "color3", self.bts, Gtk.PositionType.LEFT, 1
             )
-            if accion:
+            if accion == "updater":
+                # el panel de KlipperScreen que instala (Mas > Ajustes > Actualizar)
+                b.connect("clicked", self.abrir_actualizaciones)
+            elif accion:
                 b.connect("clicked", self.macro, accion)
             else:
                 b.connect("clicked", self.actualizar)
@@ -46,6 +50,9 @@ class Panel(ScreenPanel):
         caja.pack_end(botones, False, False, 0)
         self.content.add(caja)
         self.actualizar()
+
+    def abrir_actualizaciones(self, widget):
+        self._screen.show_panel("updater", _("Update"))
 
     def macro(self, widget, nombre):
         self._screen._send_action(widget, "printer.gcode.script", {"script": nombre})
