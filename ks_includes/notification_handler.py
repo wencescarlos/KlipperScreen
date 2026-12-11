@@ -1,6 +1,8 @@
 import logging
 import re
 
+from ks_includes import wences
+
 
 class NotificationHandler:
     """Handles routing of Moonraker notifications"""
@@ -23,6 +25,8 @@ class NotificationHandler:
             "notify_webcams_changed": self._webcams_changed,
             "notify_gcode_response": self._gcode_response,
             "notify_active_spool_set": self._active_spool_set,
+            # aviso ACTUALIZAR de la barra superior (devuelve False: sigue a los paneles)
+            "notify_update_refreshed": wences.actualizaciones_recibidas,
         }
 
     def handle(self, action, data):

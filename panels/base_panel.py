@@ -707,6 +707,7 @@ class BasePanel(ScreenPanel):
         self._screen.show_panel("estado", "Estado de la impresora")
 
     def update_time(self):
+        wences.revisar_actualizaciones(self._screen)
         self.wences_estado()
         now = datetime.now()
         confopt = self._config.get_main_config().getboolean("24htime", True)

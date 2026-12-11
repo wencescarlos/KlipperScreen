@@ -111,7 +111,69 @@ def avisos(printer):
         res.append(("RECUPERAR", ROJO))
     if mantenimiento(printer)["pendientes"]:
         res.append(("MANTENIMIENTO", AMBAR))
+    # mientras se imprime no se puede actualizar: no molestar
+    if ACTUALIZACIONES["lista"] and estado not in ("printing", "paused"):
+        res.append(("ACTUALIZAR", AMBAR))
     return res
+
+
+# --- Actualizaciones pendientes (Moonraker update_manager). Moonraker busca cada noche
+# (refresh_interval en moonraker.conf) y avisa con notify_update_refreshed; ademas se
+# pregunta cada hora por si acaso. Solo avisa: se actualiza desde
+# Mas > Ajustes > Actualizar o desde Mainsail.
+ACTUALIZACIONES = {"lista": [], "pedido": 0.0}
+CADA_CUANTO = 3600
+
+
+def _pendientes(version_info):
+    """[(nombre, detalle)] de lo que tiene actualizacion."""
+    res = []
+    for nombre, d in sorted((version_info or {}).items(), key=lambda x: x[0].lower()):
+        if not isinstance(d, dict):
+            continue
+        if nombre == "system":
+            n = d.get("package_count") or 0
+            if n:
+                res.append(("Sistema", f"{n} paquetes"))
+            continue
+        if d.get("is_valid") is False:
+            continue
+        v, r = d.get("version"), d.get("remote_version")
+        n = d.get("commits_behind_count")
+        if n is None:
+            n = len(d.get("commits_behind") or [])
+        if n or (r and r != "?" and v and v != "?" and v != r):
+            res.append((nombre, f"{v} → {r}"))
+    return res
+
+
+def actualizaciones_recibidas(datos):
+    """Respuesta de machine.update.status o datos de notify_update_refreshed."""
+    try:
+        if isinstance(datos, dict) and "result" in datos:
+            datos = datos["result"]
+        if isinstance(datos, dict) and "version_info" in datos:
+            ACTUALIZACIONES["lista"] = _pendientes(datos["version_info"])
+            logging.info(f"wences: actualizaciones pendientes {ACTUALIZACIONES['lista']}")
+    except Exception as e:
+        logging.debug(f"wences actualizaciones: {e}")
+    return False
+
+
+def revisar_actualizaciones(screen):
+    """Pregunta a Moonraker (sin forzar busqueda) cada CADA_CUANTO segundos."""
+    ahora = time.time()
+    if ahora - ACTUALIZACIONES["pedido"] < CADA_CUANTO:
+        return
+    try:
+        ok = screen._ws.send_method(
+            "machine.update.status", {}, lambda resp, *a: actualizaciones_recibidas(resp)
+        )
+    except Exception as e:
+        logging.debug(f"wences revisar_actualizaciones: {e}")
+        ok = False
+    # sin conexion todavia: reintentar en un minuto
+    ACTUALIZACIONES["pedido"] = ahora if ok else ahora - CADA_CUANTO + 60
 
 
 def pa(printer, tipo):
@@ -248,6 +310,11 @@ def resumen(printer, fechas):
     if fechas.get("escaneo_imanes"):
         filas.append(("Escaneo de imanes", edad(fechas["escaneo_imanes"]), None))
     secciones.append(("Últimas medidas", filas or [("—", "Sin historial todavía", None)]))
+    # --- Actualizaciones
+    if ACTUALIZACIONES["lista"]:
+        filas = [(n, d, AMBAR) for n, d in ACTUALIZACIONES["lista"]]
+        filas.append(("Cómo", "Más → Ajustes → Actualizar, o en Mainsail", None))
+        secciones.append(("Actualizaciones", filas))
     return secciones
 
 
